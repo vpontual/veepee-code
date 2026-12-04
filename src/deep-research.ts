@@ -15,8 +15,7 @@
  *   - SSRF guard: block private/loopback IPs so a hostile page can't pivot to the LAN
  */
 import { z } from 'zod';
-import { lookup } from 'dns/promises';
-import { isIP } from 'net';
+import { guardedFetch } from './tools/net-guard.js';
 import type { ToolDef } from './tools/types.js';
 import { ok, fail } from './tools/types.js';
 import type { Config } from './config.js';
@@ -108,31 +107,13 @@ async function search(cfg: RCfg, query: string, n = 6): Promise<Hit[]> {
 }
 
 // ── SSRF-guarded fetch ───────────────────────────────────────────────────────
-function isPrivateIp(ip: string): boolean {
-  if (ip.startsWith('127.') || ip === '::1' || ip.startsWith('169.254.') || ip.startsWith('fe80:')) return true;
-  if (ip.startsWith('10.') || ip.startsWith('192.168.')) return true;
-  const m = /^172\.(\d+)\./.exec(ip);
-  if (m && +m[1] >= 16 && +m[1] <= 31) return true;
-  if (/^(fc|fd)/i.test(ip)) return true;      // unique-local IPv6
-  if (ip === '0.0.0.0' || ip.startsWith('::ffff:127.')) return true;
-  return false;
-}
-
+// net-guard refuses private/loopback/link-local/CGNAT targets and checks every
+// redirect hop, so a hostile page can't make us fetch LAN services.
 async function safeFetchText(url: string, maxChars = 15000): Promise<string | null> {
-  let u: URL;
-  try { u = new URL(url); } catch { return null; }
-  if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
-  // SSRF: resolve the host and refuse private/loopback targets (a hostile page
-  // must not be able to make us fetch LAN services).
   try {
-    const host = u.hostname;
-    const ips = isIP(host) ? [{ address: host }] : await lookup(host, { all: true });
-    if (ips.some((a) => isPrivateIp(a.address))) return null;
-  } catch { return null; }
-  try {
-    const r = await fetch(url, {
+    const r = await guardedFetch(url, {
       headers: { 'User-Agent': 'vcode-research/1.0', Accept: 'text/html,application/xhtml+xml,text/plain' },
-      signal: AbortSignal.timeout(20000), redirect: 'follow',
+      signal: AbortSignal.timeout(20000),
     });
     if (!r.ok) return null;
     const ct = r.headers.get('content-type') || '';

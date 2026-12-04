@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { ToolDef } from './types.js';
 import { ok, fail } from './types.js';
 import type { Config } from '../config.js';
+import { guardedFetch } from './net-guard.js';
 
 /** Hard ceiling on a fetched body, applied while streaming rather than after.
  *  `res.text()` / `res.json()` buffer the WHOLE response first, so a large log
@@ -47,30 +48,48 @@ export function registerWebTools(config: Config): ToolDef[] {
   return tools;
 }
 
+type AgentlensResult =
+  | { kind: 'text'; text: string }
+  | { kind: 'refused'; reason: string }
+  | { kind: 'unavailable' };
+
 /** Extract a page via agentlens (`GET /parse?url=`), returning token-efficient
- *  readable content. Returns null on any failure so the caller can fall back to
- *  a raw fetch. agentlens response shape: { title, content, token_estimate, ... }. */
-async function agentlensParse(agentlensUrl: string, url: string): Promise<string | null> {
+ *  readable content. agentlens response shape: { title, content, token_estimate, ... }.
+ *
+ *  `refused` is agentlens's own SSRF refusal: HTTP 403 with
+ *  {"detail": "Blocked: <reason>"}. It is final; falling back would fetch the
+ *  very URL agentlens refused. A target site's own 403 does not look like this:
+ *  agentlens answers 200 and carries the site's status in the body.
+ *  Anything else that fails (unreachable, timeout, 5xx, empty) is `unavailable`
+ *  and the caller falls back to its own guarded fetch. */
+async function agentlensParse(agentlensUrl: string, url: string): Promise<AgentlensResult> {
   try {
     const base = agentlensUrl.replace(/\/+$/, '');
     const res = await fetch(`${base}/parse?url=${encodeURIComponent(url)}`, {
       headers: { Accept: 'application/json' },
       signal: AbortSignal.timeout(30000),
     });
-    if (!res.ok) return null;
+    if (res.status === 403) {
+      const body = await res.json().catch(() => null) as { detail?: unknown } | null;
+      const detail = typeof body?.detail === 'string' ? body.detail : '';
+      if (detail.startsWith('Blocked:')) return { kind: 'refused', reason: detail };
+      return { kind: 'unavailable' };
+    }
+    if (!res.ok) return { kind: 'unavailable' };
     const data = await res.json() as { title?: string | null; content?: string | null };
     const content = (data.content || '').trim();
-    if (!content) return null;
+    if (!content) return { kind: 'unavailable' };
     const title = (data.title || '').trim();
-    return title ? `# ${title}\n\n${content}` : content;
+    return { kind: 'text', text: title ? `# ${title}\n\n${content}` : content };
   } catch {
-    return null;
+    return { kind: 'unavailable' };
   }
 }
 
-/** Raw fetch + local HTML strip. Fallback when agentlens is unset/unreachable. */
+/** Raw fetch + local HTML strip. Fallback when agentlens is unset/unreachable.
+ *  Refuses internal addresses and checks every redirect hop (net-guard). */
 async function rawFetchText(url: string): Promise<string> {
-  const res = await fetch(url, {
+  const res = await guardedFetch(url, {
     headers: {
       'User-Agent': 'veepee-code/0.3 (CLI coding assistant)',
       'Accept': 'text/html,application/xhtml+xml,application/json,text/plain',
@@ -128,11 +147,16 @@ function createWebFetchTool(agentlensUrl: string | null): ToolDef {
         const maxLen = (params.max_length as number) || 10000;
 
         // Prefer agentlens (token-efficient extraction). Fall back to a raw
-        // fetch + local HTML strip if it's unset or unreachable.
-        let text: string | null = agentlensUrl ? await agentlensParse(agentlensUrl, url) : null;
-        if (text === null) {
-          text = await rawFetchText(url);
+        // fetch + local HTML strip if it's unset or unavailable, never when it
+        // refused the URL.
+        const viaAgentlens: AgentlensResult = agentlensUrl
+          ? await agentlensParse(agentlensUrl, url)
+          : { kind: 'unavailable' };
+        if (viaAgentlens.kind === 'refused') {
+          return fail(`Not fetched: agentlens refused this URL (${viaAgentlens.reason}). `
+            + 'Internal addresses are not reachable through web_fetch.');
         }
+        let text = viaAgentlens.kind === 'text' ? viaAgentlens.text : await rawFetchText(url);
 
         if (text.length > maxLen) {
           text = text.slice(0, maxLen) + `\n... (truncated at ${maxLen} chars)`;

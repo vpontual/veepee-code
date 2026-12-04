@@ -88,7 +88,8 @@ describe('an empty fetch is a fact about the fetch', () => {
     })) as typeof fetch;
     try {
       const tool = registerWebTools({ } as never).find((t) => t.name === 'web_fetch');
-      const r = await tool!.execute({ url: 'https://example.invalid/' });
+      // A literal public address: the fallback refuses names it cannot resolve.
+      const r = await tool!.execute({ url: 'https://93.184.216.34/' });
       // '' made a 200-with-no-body, a JS-only shell and a real empty page
       // indistinguishable — and all three read as "the page said nothing".
       expect(String(r.output)).toContain('no readable body');
