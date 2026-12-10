@@ -152,7 +152,7 @@ When the operator keeps a Pinky brain — a folder of markdown with their rules,
 - **Where it is read from:** `$PINKY_ROOT`, a clone marked with `.this-host`, `~/pinky`, `~/Nextcloud/pinky`, and otherwise a mirror in `~/.veepee-code/cache/pinky/`.
 - **The mirror:** a machine needs no clone of its own. At startup, with no local clone, vcode calls `pinky_context` on a connected MCP server (the Pinky MCP returns `PINKY.md` and `identity/*.md` from its host's canonical clone) and writes the files there. It is refreshed on every start that reaches the server and used as-is when it cannot; a real clone always wins.
 - **Budget:** 16,000 characters. `identity/rules.md` goes in first because it changes behaviour; `PINKY.md`, an index, becomes a pointer the model can `read_file`.
-- **Shared memory:** when the `mcp__pinky__*` tools are connected, the prompt tells the model to recall at the start of a task and to correct facts with `pinky_update` rather than restate them.
+- **Shared memory:** when the brain has `identity/memory-procedure.md` (the one procedure every agent follows), its text is the prompt's `### Shared memory` section, outside the budget above. Without that file, a three-line short form is used. Either applies when the `mcp__pinky__*` tools are connected.
 - **Subagents** get the rules in short form (`pinkyShortRules`): each rule's bold lead and first sentence, under its heading, with a pointer to the full file (~4.6k characters).
 
 Without Pinky, none of this is added.

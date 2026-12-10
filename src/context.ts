@@ -271,6 +271,27 @@ export function pinkyShortRules(home: string = process.env.HOME || '~'): string 
   return `## Operator rules (Pinky, short form)\n\nThe user's hard rules. The full text is in ${path}.\n\n${body}`;
 }
 
+/**
+ * How to use the shared memory. The text is Pinky's one procedure for every agent
+ * (identity/memory-procedure.md), so an edit there changes vcode too; the three
+ * lines below are only for a brain that does not carry that file.
+ */
+function sharedMemoryRules(root: string): string {
+  const lead = 'If the `mcp__pinky__*` tools are available, they are the shared memory every agent uses:';
+  try {
+    const text = readFileSync(join(root, 'identity', 'memory-procedure.md'), 'utf-8');
+    const start = text.indexOf('## Start of a session');
+    // Two levels down, so its sections sit under "### Shared memory".
+    if (start >= 0) return `${lead}\n\n${text.slice(start).trim().replace(/^## /gm, '#### ')}`;
+  } catch { /* an older brain or mirror: fall back */ }
+  return [
+    lead,
+    '- At the start of a task, `pinky_recall` the people, systems, projects and past corrections it involves.',
+    '- Recall before storing, so an existing fact is corrected with `pinky_update` (its id) rather than restated.',
+    '- `pinky_remember` only durable facts and decisions — never scratch work.',
+  ].join('\n');
+}
+
 function loadPinky(): string {
   const root = findPinkyRoot();
   if (!root) return '';
@@ -327,10 +348,7 @@ function loadPinky(): string {
     '',
     '### Shared memory',
     '',
-    'If the `mcp__pinky__*` tools are available, they are the shared memory every agent uses:',
-    '- At the start of a task, `pinky_recall` the people, systems, projects and past corrections it involves.',
-    '- Recall before storing, so an existing fact is corrected with `pinky_update` (its id) rather than restated.',
-    '- `pinky_remember` only durable facts and decisions — never scratch work.',
+    sharedMemoryRules(root),
     '',
   ].join('\n');
 }
